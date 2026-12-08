@@ -391,7 +391,7 @@ model Attendance {
   checkIn    DateTime?
   checkOut   DateTime?
   late       Boolean   @default(false)
-  /// wifi = from the mobile app on office WiFi, admin = set by HR/admin
+  /// wifi = from the mobile app on office WiFi, auto = auto check in by office WiFi, field, admin = set by HR/admin
   method     String    @default("wifi")
   /// PRESENT, LEAVE, ABSENT (the last two are set by an admin)
   status     String    @default("PRESENT")

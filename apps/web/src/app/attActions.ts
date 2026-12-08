@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { AttError, addOfficeWifi, checkIn, checkOut, clock, getAttRules, isLate, saveAttRules, timeFor, type Shot } from "@/lib/attendance";
 import { DEFAULT_TRACK, deleteSelfieFile, setSharing, trackOrder } from "@/lib/location";
 import { applyLeave, cancelLeave, decideLeave } from "@/lib/leave";
+import { DEFAULT_AUTO, autoOrder, setAutoState } from "@/lib/autoAttendance";
 
 type Wifi = { bssid?: string; ssid?: string; error?: string } | null;
 type Order = Awaited<ReturnType<typeof trackOrder>>;
@@ -191,4 +192,33 @@ export async function leaveCancelAction(f: FormData) {
   } catch (err) { msg = fail(err); }
   revalidatePath("/", "layout");
   back("leave", msg);
+}
+
+/** Auto attendance by office WiFi: a fresh order for the phone (the person tapped "Turn on"). */
+export async function autoOrderAction() {
+  const u = await requireUser();
+  if (!u.can("attendance") || u.external) return { on: false as const, why: "Attendance is not turned on for you" };
+  return autoOrder(u.id);
+}
+
+/** What the phone said: auto attendance on, or off (with why). Admins see it in Rules. */
+export async function autoReportAction(on: boolean, note?: string) {
+  const u = await requireUser();
+  await setAutoState(u.id, { on, note: on ? undefined : (note ?? "").slice(0, 120) || undefined });
+}
+
+/** Auto check in / out rules (Attendance admins). */
+export async function attSaveAutoRulesAction(f: FormData) {
+  try { await admin(); } catch { back("rules", { e: "Only HR / admin can do this" }); }
+  const g = Math.round(Number(s(f, "autoGrace")));
+  await saveAttRules({
+    auto: {
+      on: f.get("autoOn") === "on",
+      graceMin: Number.isFinite(g) && s(f, "autoGrace") !== "" ? Math.min(240, Math.max(1, g)) : DEFAULT_AUTO.graceMin,
+      who: s(f, "autoWho") === "some" ? "some" : "all",
+      people: f.getAll("autoPeople").map(String),
+    },
+  });
+  revalidatePath("/", "layout");
+  back("rules", { ok: "Auto check in / out rules saved." });
 }

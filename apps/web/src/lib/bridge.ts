@@ -36,7 +36,7 @@ export type Shot = { photo?: string; lat?: number; lng?: number; acc?: number; e
 export type TrackAnswer = { on?: boolean; declined?: boolean; error?: string; oldApp?: boolean };
 
 const OLD_APP = "This needs the new CMA Office app. Ask your admin for the update, install it, then try again.";
-/** 2 = the app with selfie + live location. The first app version does not answer, so it counts as 1. */
+/** 2 = the app with selfie + live location, 3 = auto attendance by office WiFi. The first app version does not answer, so it counts as 1. */
 export async function appVersion() {
   const a = await askApp<{ v?: number; error?: string }>("ping", {}, 3000);
   return a && !a.error && typeof a.v === "number" ? a.v : 1;
@@ -55,4 +55,24 @@ export async function sendOrder(o: Order): Promise<TrackAnswer | null> {
   return o.on
     ? askApp<TrackAnswer>("track", { on: true, token: o.token, everyMin: o.everyMin, url: location.origin }, 10 * 60_000)
     : askApp<TrackAnswer>("track", { on: false, why: o.why });
+}
+
+// ---------- auto attendance by office WiFi (app version 3) ----------
+export type AutoOrder = { on: true; token: string; office: string[]; graceMin: number } | { on: false; why: string };
+export type AutoAnswer = { on?: boolean; declined?: boolean; error?: string; line?: string; available?: boolean; oldApp?: boolean };
+const OLD_APP_AUTO = "Auto attendance needs the new CMA Office app. Ask your admin for the update, install it, then try again.";
+
+/** Start / stop auto attendance on the phone. ask = the person tapped "Turn on" (the app may show its notice first). */
+export async function sendAuto(o: AutoOrder, opts: { ask?: boolean; byMe?: boolean } = {}): Promise<AutoAnswer | null> {
+  if (!inApp()) return null;
+  if ((await appVersion()) < 3) return { error: OLD_APP_AUTO, oldApp: true };
+  return o.on
+    ? askApp<AutoAnswer>("auto", { on: true, token: o.token, office: o.office, graceMin: o.graceMin, url: location.origin, ask: !!opts.ask }, 10 * 60_000)
+    : askApp<AutoAnswer>("auto", { on: false, byMe: !!opts.byMe });
+}
+/** Is auto attendance running on this phone, and what does its notification say? */
+export async function autoPhoneStatus(): Promise<AutoAnswer | null> {
+  if (!inApp()) return null;
+  if ((await appVersion()) < 3) return { oldApp: true, error: OLD_APP_AUTO };
+  return askApp<AutoAnswer>("auto", { status: true });
 }

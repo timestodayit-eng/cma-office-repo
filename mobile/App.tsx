@@ -4,6 +4,9 @@
 //  - "selfie": a front-camera selfie + the phone's GPS, for selfie attendance
 //  - "track":  start / stop live location while checked in (after a full-screen notice the person agrees to;
 //              a notification shows the whole time; see locationTask.ts)
+//  - "auto":   auto attendance: check in when the phone joins the office WiFi, check out when it leaves
+//              (after a short grace time). A native foreground service with a notification the whole time;
+//              see modules/wifi-attendance. Starts only after a full-screen notice the person agrees to.
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Linking, Modal, PermissionsAndroid, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -14,6 +17,9 @@ import * as ImagePicker from "expo-image-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { CONSENT_KEY, startSharing, stopSharing } from "./locationTask";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { autoAvailable, autoIsOn, autoStatus, startAuto, stopAuto } from "./modules/wifi-attendance";
+
+const AUTO_CONSENT_KEY = "cma_auto_consent"; // "yes" after the person agreed to auto attendance
 
 const KEY = "cma_office_url";
 
@@ -44,7 +50,7 @@ async function readWifi(): Promise<Wifi> {
 }
 
 /** Bridge version the page checks before asking for a selfie or live location. */
-const BRIDGE_V = 2;
+const BRIDGE_V = 3; // 3 = auto attendance by office WiFi
 
 async function gpsNow(): Promise<{ lat?: number; lng?: number; acc?: number }> {
   try {
@@ -77,7 +83,7 @@ async function takeSelfie(): Promise<Shot> {
   }
 }
 
-type TrackMsg = { on?: boolean; token?: string; everyMin?: number; url?: string; why?: string };
+type TrackMsg = { on?: boolean; token?: string; everyMin?: number; url?: string; why?: string; office?: string[]; graceMin?: number };
 type TrackAnswer = { on?: boolean; declined?: boolean; error?: string };
 
 /** Everything except the notice: permissions, then start the foreground service. */
@@ -98,6 +104,26 @@ async function startTracking(m: TrackMsg): Promise<TrackAnswer> {
   }
 }
 
+type AutoAnswer = { on?: boolean; declined?: boolean; error?: string; line?: string; available?: boolean };
+
+/** Auto attendance: permissions (Location, so Android shows the router; notifications), then the service. */
+async function startAutoAtt(m: TrackMsg): Promise<AutoAnswer> {
+  if (!autoAvailable()) return { error: "This app version cannot do auto attendance. Install the new CMA Office app." };
+  if (!m.token || !m.url) return { error: "The page did not send what the app needs. Refresh and try again." };
+  const perm = await Location.requestForegroundPermissionsAsync();
+  if (!perm.granted) return { error: "Allow Location for CMA Office. Android needs it to see the office WiFi. Your place is not saved." };
+  if (Platform.OS === "android" && Number(Platform.Version) >= 33) {
+    await PermissionsAndroid.request("android.permission.POST_NOTIFICATIONS" as never).catch(() => null);
+  }
+  try {
+    await startAuto({ url: m.url, token: m.token, office: m.office ?? [], graceMin: m.graceMin ?? 15 });
+    const warn = (await Location.hasServicesEnabledAsync()) ? undefined : "Location is off on the phone. Turn it on, or the app cannot see the office WiFi.";
+    return { on: true, ...(warn ? { error: warn } : {}) };
+  } catch (e) {
+    return { error: "Could not start auto attendance: " + String((e as Error)?.message ?? e).slice(0, 120) };
+  }
+}
+
 export default function App() {
   return <SafeAreaProvider><SafeAreaView style={s.fill} edges={["top", "bottom"]}><Shell /></SafeAreaView></SafeAreaProvider>;
 }
@@ -113,6 +139,9 @@ function Shell() {
   // The live-location notice: shown once per phone, before sharing starts for the first time.
   const [notice, setNotice] = useState<null | ((yes: boolean) => void)>(null);
   const askNotice = () => new Promise<boolean>((resolve) => setNotice(() => (yes: boolean) => { setNotice(null); resolve(yes); }));
+  // The auto-attendance notice: shown once per phone, before auto check in / out starts for the first time.
+  const [autoNotice, setAutoNotice] = useState<null | ((yes: boolean) => void)>(null);
+  const askAutoNotice = () => new Promise<boolean>((resolve) => setAutoNotice(() => (yes: boolean) => { setAutoNotice(null); resolve(yes); }));
 
   useEffect(() => {
     SecureStore.getItemAsync(KEY).then((v) => { setUrl(v); setReady(true); }, () => setReady(true));
@@ -148,6 +177,25 @@ function Shell() {
     if (m.type === "wifi") return reply("__cmaWifi", m.id, await readWifi());
     if (m.type === "ping") return reply("__cmaReply", m.id, { v: BRIDGE_V });
     if (m.type === "selfie") return reply("__cmaReply", m.id, await takeSelfie());
+    if (m.type === "auto") {
+      // on:false = turn off on this phone. ask:true = the person tapped "Turn on" (show the notice if needed);
+      // otherwise (every app start) start only when the person already agreed on this phone.
+      const mm = m as TrackMsg & { ask?: boolean; status?: boolean };
+      if (mm.status) return reply("__cmaReply", m.id, { on: autoIsOn(), line: autoStatus(), available: autoAvailable() } satisfies AutoAnswer);
+      if (!m.on) {
+        stopAuto();
+        // Turned off by the person: do not start again by itself; "Turn on" shows the notice again.
+        if ((mm as { byMe?: boolean }).byMe) await SecureStore.deleteItemAsync(AUTO_CONSENT_KEY).catch(() => {});
+        return reply("__cmaReply", m.id, { on: false } satisfies AutoAnswer);
+      }
+      if ((await SecureStore.getItemAsync(AUTO_CONSENT_KEY)) !== "yes") {
+        if (!mm.ask) return reply("__cmaReply", m.id, { on: false } satisfies AutoAnswer);
+        const yes = await askAutoNotice();
+        if (!yes) return reply("__cmaReply", m.id, { declined: true } satisfies AutoAnswer);
+        await SecureStore.setItemAsync(AUTO_CONSENT_KEY, "yes");
+      }
+      return reply("__cmaReply", m.id, await startAutoAtt(m));
+    }
     if (m.type === "track") {
       if (!m.on) { await stopSharing(); return reply("__cmaReply", m.id, { on: false }); }
       if ((await SecureStore.getItemAsync(CONSENT_KEY)) !== "yes") {
@@ -189,6 +237,21 @@ function Shell() {
             <Text style={[s.p, { marginTop: 8 }]}>অফিসে চেক ইন থাকা অবস্থায় (অ্যাপ বন্ধ থাকলেও) অ্যাপটি আপনার ফোনের লোকেশন অফিস সার্ভারে পাঠাবে। চেক আউট করলে বন্ধ হবে। পুরো সময় ফোনে একটি নোটিফিকেশন থাকবে। শুধু HR / CEO দেখতে পারবেন। আপনি যেকোনো সময় বন্ধ করতে পারবেন।</Text>
             <Pressable style={s.btn} onPress={() => notice?.(true)}><Text style={s.btnT}>I agree, share while checked in</Text></Pressable>
             <Pressable style={s.link} onPress={() => notice?.(false)}><Text style={s.linkT}>Not now</Text></Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+      <Modal visible={!!autoNotice} animationType="slide" onRequestClose={() => autoNotice?.(false)}>
+        <SafeAreaView style={s.fill} edges={["top", "bottom"]}>
+          <ScrollView contentContainerStyle={s.notice}>
+            <Text style={s.h1}>Auto check in by office WiFi</Text>
+            <Text style={s.p}>CMA Office will check you in when this phone connects to the office WiFi, and check you out when it leaves the office WiFi, even when the app is closed.</Text>
+            <Text style={s.li}>• <Text style={s.b}>How:</Text> the app looks only at which WiFi router the phone is on. Android calls this a location permission, but no GPS location is sent.</Text>
+            <Text style={s.li}>• <Text style={s.b}>Short drops are fine:</Text> you are checked out only if the phone stays off the office WiFi for the grace time your office set. The check-out time is when the WiFi was lost.</Text>
+            <Text style={s.li}>• <Text style={s.b}>You will see it:</Text> a notification stays on the phone while auto attendance is on.</Text>
+            <Text style={s.li}>• <Text style={s.b}>You decide:</Text> turn it off in Attendance → My day at any time, and check in with the button instead.</Text>
+            <Text style={[s.p, { marginTop: 8 }]}>ফোন অফিসের WiFi তে যুক্ত হলে অ্যাপ নিজে থেকে চেক ইন করবে, আর অফিসের WiFi থেকে বের হয়ে গেলে (কিছুক্ষণ অপেক্ষার পর) চেক আউট করবে। অল্প সময়ের জন্য WiFi কেটে গেলে কিছু হবে না। চালু থাকা অবস্থায় ফোনে একটি নোটিফিকেশন থাকবে। আপনি যেকোনো সময় বন্ধ করতে পারবেন।</Text>
+            <Pressable style={s.btn} onPress={() => autoNotice?.(true)}><Text style={s.btnT}>Turn on auto attendance</Text></Pressable>
+            <Pressable style={s.link} onPress={() => autoNotice?.(false)}><Text style={s.linkT}>Not now</Text></Pressable>
           </ScrollView>
         </SafeAreaView>
       </Modal>

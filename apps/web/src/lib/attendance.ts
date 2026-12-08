@@ -3,6 +3,7 @@
 import { prisma } from "./db";
 import { todayDhaka } from "./format";
 import { saveSelfie, selfieFor, type TrackRules } from "./location";
+import type { AutoRules } from "./autoAttendance";
 
 export type OfficeWifi = { bssid: string; ssid: string; addedAt: string };
 export type PersonTime = { start: string; end: string; graceMin: number; weeklyOff: number[] };
@@ -12,6 +13,8 @@ export type PersonTime = { start: string; end: string; graceMin: number; weeklyO
 export type AttRules = PersonTime & {
   wifi: OfficeWifi[]; people: Record<string, PersonTime>;
   selfie?: "off" | "in" | "inout"; field?: string[]; track?: Partial<TrackRules>;
+  /** Auto check in / out by office WiFi from the Android app (see lib/autoAttendance.ts). */
+  auto?: Partial<AutoRules>;
 };
 export const DEFAULT_RULES: AttRules = { start: "09:00", end: "18:00", graceMin: 15, weeklyOff: [5], wifi: [], people: {}, selfie: "off", field: [] };
 export const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

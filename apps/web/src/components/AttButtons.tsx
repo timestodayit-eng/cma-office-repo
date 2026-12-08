@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { attCheckAction, attAddWifiAction, locConsentAction, locResumeAction, locStopAction } from "@/app/attActions";
-import { askApp, inApp as isInApp, sendOrder, takeSelfie, type Order, type Shot, type Wifi } from "@/lib/bridge";
+import { attCheckAction, attAddWifiAction, autoOrderAction, autoReportAction, locConsentAction, locResumeAction, locStopAction } from "@/app/attActions";
+import { askApp, autoPhoneStatus, inApp as isInApp, sendAuto, sendOrder, takeSelfie, type AutoAnswer, type AutoOrder, type Order, type Shot, type Wifi } from "@/lib/bridge";
 
 /** Ask the CMA Office mobile app which WiFi router the phone is on. Null in a normal browser. */
 const readWifi = () => askApp<Wifi>("wifi");
@@ -132,5 +132,70 @@ export function SetOfficeWifi() {
       {msg?.ok && <div className="ok">{msg.ok}</div>}
       {msg?.e && <div className="err">{msg.e}</div>}
     </>
+  );
+}
+
+/** Auto attendance by office WiFi: on every app start, hand the phone a fresh order (new token, office routers).
+ *  The phone starts by itself only if the person already agreed on it; otherwise nothing happens until they tap "Turn on". */
+export function AutoSync({ order }: { order: AutoOrder }) {
+  const sent = useRef("");
+  useEffect(() => {
+    if (!isInApp()) return;
+    const key = order.on ? "on:" + order.office.join(",") + ":" + order.graceMin : "off";
+    if (sent.current === key) return;
+    sent.current = key;
+    (async () => {
+      const a = await sendAuto(order);
+      if (!a || a.oldApp) return;
+      if (order.on) await autoReportAction(!!a.on, a.on ? undefined : a.error ?? "Not turned on on this phone yet");
+    })().catch(() => {});
+  }, [order]);
+  return null;
+}
+
+/** "My day": auto check in / out by office WiFi on this phone, with Turn on / Turn off. */
+export function MyAuto({ graceMin }: { graceMin: number }) {
+  const inApp = useInApp();
+  const router = useRouter();
+  const [st, setSt] = useState<AutoAnswer | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => autoPhoneStatus().then(setSt).catch(() => {});
+  useEffect(() => { if (isInApp()) load(); }, []);
+  async function on() {
+    setBusy(true); setMsg(null);
+    const o = await autoOrderAction();
+    if (!o.on) { setMsg(o.why); setBusy(false); return; }
+    const a = await sendAuto(o, { ask: true });
+    if (a?.on) { await autoReportAction(true); setMsg(a.error ?? "Auto attendance is on. You will see a notification on the phone."); }
+    else if (a?.declined) { await autoReportAction(false, "Did not agree on the phone"); setMsg("Not turned on. Check in with the button."); }
+    else if (a?.error) { if (!a.oldApp) await autoReportAction(false, a.error); setMsg(a.error); }
+    await load(); setBusy(false); router.refresh();
+  }
+  async function off() {
+    setBusy(true); setMsg(null);
+    await sendAuto({ on: false, why: "Turned off by the person" }, { byMe: true });
+    await autoReportAction(false, "Turned off by the person");
+    await load(); setBusy(false); router.refresh();
+  }
+  const running = !!st?.on;
+  return (
+    <div className="locbox">
+      <div className="row" style={{ gap: 8 }}>
+        <span className={`dot ${running ? "live" : ""}`} />
+        <b className="grow">Auto check in by office WiFi {inApp ? (running ? "is on" : "is off on this phone") : ""}</b>
+      </div>
+      <p className="hint">
+        {inApp === false
+          ? "Your office uses auto attendance. Turn it on in the CMA Office mobile app: Attendance → My day."
+          : running
+            ? (st?.line ? st.line + ". " : "") + `The app checks you in when the phone joins the office WiFi and checks you out when it is off the office WiFi for ${graceMin} minutes. A notification shows while it is on.`
+            : `Turn it on and the app checks you in when the phone joins the office WiFi, and checks you out when it leaves (short drops under ${graceMin} minutes do not count).`}
+      </p>
+      {inApp && st?.oldApp && <div className="hint">{st.error}</div>}
+      {inApp && !st?.oldApp && !running && <button type="button" className="btn sm primary" disabled={busy || !st} onClick={on} style={{ alignSelf: "flex-start" }}>{busy ? "Turning on…" : "Turn on auto attendance"}</button>}
+      {inApp && running && <button type="button" className="btn sm" disabled={busy} onClick={off} style={{ alignSelf: "flex-start" }}>Turn off</button>}
+      {msg && <div className="hint">{msg}</div>}
+    </div>
   );
 }

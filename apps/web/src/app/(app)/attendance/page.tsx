@@ -4,11 +4,12 @@ import { requireModule } from "@/lib/auth";
 import { fmtDay, todayDhaka, initials } from "@/lib/format";
 import { getAttRules, clock, dhakaMinutes, timeFor, DAY_NAMES } from "@/lib/attendance";
 import { Flash } from "@/components/TaskCard";
-import { AttButtons, MyLocation, SetOfficeWifi } from "@/components/AttButtons";
+import { AttButtons, MyAuto, MyLocation, SetOfficeWifi } from "@/components/AttButtons";
 import { LiveMap } from "@/components/LiveMap";
-import { attAdminSetAction, attRemoveWifiAction, attSaveRulesAction, attSavePersonAction, attSaveLocRulesAction, leaveApplyAction, leaveCancelAction, leaveDecideAction } from "@/app/attActions";
+import { attAdminSetAction, attRemoveWifiAction, attSaveRulesAction, attSavePersonAction, attSaveLocRulesAction, attSaveAutoRulesAction, leaveApplyAction, leaveCancelAction, leaveDecideAction } from "@/app/attActions";
 import { selfieFor, trackNow, trackRules, tracksUser } from "@/lib/location";
 import { LEAVE_TYPES, leaveApprovers, rangeLabel } from "@/lib/leave";
+import { autoForUser, autoRules, autoStates } from "@/lib/autoAttendance";
 import { workedByDay, sumDays, hm, pct } from "@/lib/timetrack";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -86,7 +87,7 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
                   {!a ? <span className="pill p-grey">{off ? "Off day" : "Not in"}</span>
                     : a.status === "LEAVE" ? <span className="pill p-violet">{a.paidLeave === false ? "Leave · unpaid" : "Leave"}</span>
                     : a.status === "ABSENT" ? <span className="pill p-bad">Absent</span>
-                    : <><span className={`pill ${a.late ? "p-amber" : "p-good"}`}>{a.late ? "Late" : "On time"}</span><span className="small mono">{clock(a.checkIn)}{a.checkOut ? ` – ${clock(a.checkOut)}` : ""}</span>{a.method === "admin" && <span className="pill p-grey">by admin</span>}{a.method === "field" && <span className="pill p-pri">field</span>}{a.selfieIn && <a href={`/api/attendance/selfie/${a.id}?k=in`} target="_blank" rel="noreferrer" title="Check-in selfie"><img src={`/api/attendance/selfie/${a.id}?k=in`} alt="Check-in selfie" className="selfie-thumb" /></a>}{a.selfieOut && <a href={`/api/attendance/selfie/${a.id}?k=out`} target="_blank" rel="noreferrer" title="Check-out selfie"><img src={`/api/attendance/selfie/${a.id}?k=out`} alt="Check-out selfie" className="selfie-thumb" /></a>}{a.inLat != null && <a className="small" href={`https://www.google.com/maps?q=${a.inLat},${a.inLng}`} target="_blank" rel="noreferrer" title="Where the person checked in">📍 map</a>}</>}
+                    : <><span className={`pill ${a.late ? "p-amber" : "p-good"}`}>{a.late ? "Late" : "On time"}</span><span className="small mono">{clock(a.checkIn)}{a.checkOut ? ` – ${clock(a.checkOut)}` : ""}</span>{a.method === "admin" && <span className="pill p-grey">by admin</span>}{a.method === "field" && <span className="pill p-pri">field</span>}{a.method === "auto" && <span className="pill p-pri" title="Checked in by the app when the phone joined the office WiFi">auto · WiFi</span>}{a.selfieIn && <a href={`/api/attendance/selfie/${a.id}?k=in`} target="_blank" rel="noreferrer" title="Check-in selfie"><img src={`/api/attendance/selfie/${a.id}?k=in`} alt="Check-in selfie" className="selfie-thumb" /></a>}{a.selfieOut && <a href={`/api/attendance/selfie/${a.id}?k=out`} target="_blank" rel="noreferrer" title="Check-out selfie"><img src={`/api/attendance/selfie/${a.id}?k=out`} alt="Check-out selfie" className="selfie-thumb" /></a>}{a.inLat != null && <a className="small" href={`https://www.google.com/maps?q=${a.inLat},${a.inLng}`} target="_blank" rel="noreferrer" title="Where the person checked in">📍 map</a>}</>}
                   {(() => { const t = sumDays(tracked.get(p.id)); return t.sec > 0 ? <span className="small mono muted" title="Worked time from the desktop time tracker">⏱ {hm(t.sec)}{pct(t) != null ? ` · ${pct(t)}%` : ""}</span> : null; })()}
                 </summary>
                 <form action={attAdminSetAction} className="row" style={{ gap: 8, flexWrap: "wrap", padding: "0 14px 12px" }}>
@@ -222,6 +223,8 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
   if (tab === "rules") {
     const people = await prisma.user.findMany({ where: { active: true, external: false }, orderBy: { name: "asc" } });
     const lt = trackRules(rules);
+    const au = autoRules(rules);
+    const autoSt = au.on ? await autoStates() : {};
     const offNames = (d: number[]) => (d.length ? d.map((i) => DAY_NAMES[i].slice(0, 3)).join(", ") : "no off day");
     return (
       <>
@@ -286,6 +289,37 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
             {people.map((p) => <label key={p.id} className="row small" style={{ gap: 4 }}><input type="checkbox" name="trackPeople" value={p.id} defaultChecked={lt.people.includes(p.id)} />{p.name}</label>)}
           </div>
           <button className="btn primary" style={{ alignSelf: "flex-start" }}>Save selfie &amp; location rules</button>
+        </form>
+        <form action={attSaveAutoRulesAction} className="card" id="auto">
+          <b>Auto check in / out by office WiFi</b>
+          <label className="row" style={{ gap: 8 }}><input type="checkbox" name="autoOn" defaultChecked={au.on} /><b>Check in when the phone joins the office WiFi, check out when it leaves</b></label>
+          <p className="hint">Works in the new CMA Office Android app. Each person agrees once on the phone; then a notification shows while it is on, and they can turn it off in My day. A short WiFi drop does not count: the app checks out only when the phone stays off the office WiFi for the grace time, and the check-out time is when the WiFi was lost. If they come back the same day, the check out is cleared and the last time they leave counts. No selfie is taken for an auto check in. Field staff are checked in automatically but check out with the button. Live location (if on) starts when they open the app.</p>
+          <label className="field">Grace time before auto check out (minutes)<input type="number" name="autoGrace" min={1} max={240} defaultValue={au.graceMin} className="inp" style={{ maxWidth: 160 }} /></label>
+          <div className="row" style={{ gap: 14, flexWrap: "wrap" }}>
+            <label className="row small" style={{ gap: 4 }}><input type="radio" name="autoWho" value="all" defaultChecked={au.who === "all"} />Everyone</label>
+            <label className="row small" style={{ gap: 4 }}><input type="radio" name="autoWho" value="some" defaultChecked={au.who === "some"} />Only these people:</label>
+          </div>
+          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+            {people.map((p) => <label key={p.id} className="row small" style={{ gap: 4 }}><input type="checkbox" name="autoPeople" value={p.id} defaultChecked={au.people.includes(p.id)} />{p.name}</label>)}
+          </div>
+          {au.on && (
+            <details>
+              <summary><b>Who has it on</b> <span className="small muted">· {people.filter((p) => autoForUser(au, p.id) && autoSt[p.id]?.on).length} of {people.filter((p) => autoForUser(au, p.id)).length} phones</span></summary>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 8 }}>
+                {people.filter((p) => autoForUser(au, p.id)).map((p) => {
+                  const st = autoSt[p.id];
+                  return (
+                    <div key={p.id} className="row small" style={{ gap: 8 }}>
+                      <span className="grow">{p.name}</span>
+                      <span className={`pill ${st?.on ? "p-good" : "p-grey"}`}>{st?.on ? "On" : st ? "Off" : "Not opened the new app yet"}</span>
+                      {st && !st.on && st.note && <span className="muted">{st.note}</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          )}
+          <button className="btn primary" style={{ alignSelf: "flex-start" }}>Save auto check in / out</button>
         </form>
         <div className="card" style={{ gap: 0, padding: 0 }}>
           <div style={{ padding: "12px 14px" }}>
@@ -356,7 +390,7 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
             : <span className={`pill ${lateNow ? "p-amber" : "p-grey"}`}>{lateNow ? "Not checked in · late" : "Not checked in"}</span>}
         </div>
         <div className="small muted">Your office time {my.start} – {my.end} · late after {my.graceMin} minutes</div>
-        {mine?.checkIn && <div>In <b>{clock(mine.checkIn)}</b>{mine.checkOut ? <> · Out <b>{clock(mine.checkOut)}</b> · {Math.floor(worked(mine) / 60)}h {worked(mine) % 60}m</> : null}{mine.method === "admin" ? <span className="small muted"> · set by admin</span> : null}</div>}
+        {mine?.checkIn && <div>In <b>{clock(mine.checkIn)}</b>{mine.checkOut ? <> · Out <b>{clock(mine.checkOut)}</b> · {Math.floor(worked(mine) / 60)}h {worked(mine) % 60}m</> : null}{mine.method === "admin" ? <span className="small muted"> · set by admin</span> : mine.method === "auto" ? <span className="small muted"> · auto, office WiFi</span> : null}</div>}
         {mine && (mine.selfieIn || mine.selfieOut) && (
           <div className="row" style={{ gap: 8 }}>
             {mine.selfieIn && <img src={`/api/attendance/selfie/${mine.id}?k=in`} alt="Your check-in selfie" className="selfie-thumb big" />}
@@ -365,6 +399,7 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
           </div>
         )}
         <AttButtons state={state} selfie={selfieFor(rules, u.id)} />
+        {!u.external && autoForUser(autoRules(rules), u.id) && rules.wifi.length > 0 && <MyAuto graceMin={autoRules(rules).graceMin} />}
         {tracked && state !== "done" && <MyLocation status={offByMe ? "off-by-me" : sharingNow ? "on" : "waiting"} everyMin={myTrack.everyMin} canResume={state === "in"} />}
         {!u.external && <Link href="/attendance?tab=leave" className="small" style={{ alignSelf: "flex-start" }}>Need a day off? Apply for leave →</Link>}
       </div>

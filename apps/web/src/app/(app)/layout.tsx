@@ -12,8 +12,9 @@ import { unreadNotices } from "@/lib/notices";
 import { NoticeGate } from "@/components/NoticeGate";
 import { logoutAction } from "../actions";
 import { DesktopBar } from "@/components/Monitor";
-import { TrackSync } from "@/components/AttButtons";
+import { AutoSync, TrackSync } from "@/components/AttButtons";
 import { trackOrder } from "@/lib/location";
+import { autoOrder } from "@/lib/autoAttendance";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ]);
   // Live location: tells the phone app (when this page runs inside it) to share or stop, as the rules say.
   const track = u.can("attendance") && !u.external && att?.checkIn ? await trackOrder(u.id) : { on: false as const, why: "Not checked in" };
+  // Auto attendance by office WiFi: a fresh order for the phone app on every start (start, or stop when the office turned it off).
+  const auto = u.can("attendance") && !u.external ? await autoOrder(u.id) : { on: false as const, why: "No attendance" };
   const items: NavItem[] = [
     { href: "/", label: "Home", icon: "home" },
     { href: "/tasks", label: "My Tasks", icon: "tasks", count: myTodo },
@@ -76,6 +79,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </header>
         <DesktopBar userId={u.id} />
         <TrackSync order={track} />
+        <AutoSync order={auto} />
         <main className="screen">{children}</main>
       </div>
       <MobileNav items={[
