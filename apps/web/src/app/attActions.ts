@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { AttError, addOfficeWifi, checkIn, checkOut, clock, getAttRules, isLate, saveAttRules, timeFor, type Shot } from "@/lib/attendance";
+import { AttError, addOfficeWifi, clearWifiMisses, checkIn, checkOut, clock, getAttRules, isLate, saveAttRules, timeFor, type Shot } from "@/lib/attendance";
 import { DEFAULT_TRACK, deleteSelfieFile, setSharing, trackOrder } from "@/lib/location";
 import { applyLeave, cancelLeave, decideLeave } from "@/lib/leave";
 import { DEFAULT_AUTO, autoOrder, setAutoState } from "@/lib/autoAttendance";
@@ -221,4 +221,20 @@ export async function attSaveAutoRulesAction(f: FormData) {
   });
   revalidatePath("/", "layout");
   back("rules", { ok: "Auto check in / out rules saved." });
+}
+
+/** Rules → "Tried from a router that is not saved": add it as office WiFi, or forget it. */
+export async function attMissAction(f: FormData) {
+  try { await admin(); } catch { back("rules", { e: "Only HR / admin can do this" }); }
+  if (f.get("do") === "add") {
+    let msg: { e?: string; ok?: string };
+    try {
+      const r = await addOfficeWifi({ bssid: s(f, "bssid"), ssid: s(f, "ssid") });
+      msg = { ok: `Saved as office WiFi: ${r.wifi[r.wifi.length - 1].ssid} (${r.wifi[r.wifi.length - 1].bssid}).` };
+    } catch (err) { msg = fail(err); }
+    revalidatePath("/", "layout");
+    back("rules", msg);
+  }
+  await clearWifiMisses(s(f, "bssid") || undefined);
+  back("rules", { ok: "Removed from the list." });
 }

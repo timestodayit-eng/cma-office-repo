@@ -11,7 +11,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import { canAccess, type Access, type Level } from "@cma/core";
 import { prisma } from "./db";
-import { getAttRules, isLate, normBssid, timeFor, clock, type AttRules } from "./attendance";
+import { getAttRules, isLate, isOfficeWifi, normBssid, noteWifiMiss, timeFor, clock, type AttRules } from "./attendance";
 import { setSharing } from "./location";
 
 export type AutoRules = { on: boolean; graceMin: number; who: "all" | "some"; people: string[] };
@@ -88,7 +88,7 @@ export async function handleAuto(req: Request): Promise<{ status: number; body: 
     await setAutoState(u.id, { on: false, note: "Turned off by the office" });
     return { status: 200, body: { stop: true, msg: "Auto attendance is off for you" } };
   }
-  const b = (await req.json().catch(() => ({}))) as { event?: unknown; at?: unknown; bssid?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { event?: unknown; at?: unknown; bssid?: unknown; ssid?: unknown };
   const now = Date.now();
   const raw = typeof b.at === "number" ? b.at : now;
   // The phone's own time of the event, but never in the future and at most 3 days old.
@@ -99,7 +99,10 @@ export async function handleAuto(req: Request): Promise<{ status: number; body: 
 
   if (b.event === "in") {
     const bssid = normBssid(b.bssid);
-    if (!bssid || !r.wifi.some((w) => w.bssid === bssid)) return { status: 200, body: { msg: "This WiFi is not an office WiFi" } };
+    if (!bssid || !isOfficeWifi(r, bssid)) {
+      if (bssid) await noteWifiMiss(u.id, bssid, b.ssid).catch(() => {});
+      return { status: 200, body: { msg: "This WiFi is not saved as office WiFi" } };
+    }
     await setAutoState(u.id, { on: true, note: undefined });
     if (ex && ex.status !== "PRESENT") return { status: 200, body: { msg: ex.status === "LEAVE" ? "Today is a leave day, so you are not checked in" : "HR marked today, so the app did not check you in" } };
     if (ex?.method === "admin") return { status: 200, body: { msg: "HR set today's attendance by hand" } };

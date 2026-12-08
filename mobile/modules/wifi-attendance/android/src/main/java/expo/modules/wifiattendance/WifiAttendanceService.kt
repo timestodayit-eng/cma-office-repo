@@ -63,6 +63,15 @@ class WifiAttendanceService : Service() {
       if (h.length != 12 || h == "000000000000" || h == "020000000000") return null
       return h.chunked(2).joinToString(":")
     }
+
+    /** Same router: its 2.4 / 5 GHz and extra networks differ only in the last part of the MAC
+     *  (some also set the "local" bit of the first part). Same rule as the server (lib/attendance.ts). */
+    fun routerKey(b: String): String {
+      val p = b.split(":").toMutableList()
+      if (p.size != 6) return b
+      p[0] = String.format(Locale.ROOT, "%02x", p[0].toInt(16) and 0x02.inv())
+      return p.subList(0, 5).joinToString(":")
+    }
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -164,7 +173,7 @@ class WifiAttendanceService : Service() {
 
   // ---------- the decision ----------
 
-  private fun office(): Set<String> = (p.getString("office", "") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+  private fun office(): Set<String> = (p.getString("office", "") ?: "").split(",").filter { it.isNotBlank() }.map { routerKey(it) }.toSet()
   private fun graceMs() = p.getInt("graceMin", 15) * 60_000L
 
   /** Looks at where the phone is now and queues "in" / "out" when it changed. Runs on the main thread. */
@@ -189,7 +198,7 @@ class WifiAttendanceService : Service() {
       flush(); return
     }
 
-    val inOffice = cur != null && cur in office()
+    val inOffice = cur != null && routerKey(cur) in office()
     if (inOffice) {
       if (leftAt > 0) {
         if (awayLong && atOffice) { queue("out", leftAt, null); atOffice = false }

@@ -38,11 +38,17 @@ async function readWifi(): Promise<Wifi> {
     // Android gives the router's MAC ID only to apps with the Location permission, with Location turned on.
     const perm = await Location.requestForegroundPermissionsAsync();
     if (!perm.granted) return { error: "Allow Location for CMA Office. Android needs it to read the WiFi router. Your place is not saved." };
+    if (perm.android?.accuracy === "coarse") return { error: "Android gave CMA Office only \"Approximate\" location, so it hides the WiFi router. Open Settings → Apps → CMA Office → Permissions → Location and turn on \"Use precise location\"." };
     if (!(await Location.hasServicesEnabledAsync())) return { error: "Turn on Location on the phone, then try again. Android needs it to read the WiFi router." };
-    const state = await NetInfo.refresh();
-    if (state.type !== "wifi") return { error: "The phone is not on WiFi. Connect to the office WiFi and try again." };
+    // Right after joining a WiFi, Android may not have the router's ID yet: ask a few times.
+    let state = await NetInfo.refresh();
+    for (let i = 0; i < 3 && (state.type !== "wifi" || !(state.details as { bssid?: string | null })?.bssid || /^02:00:00:00:00:00$/.test(String((state.details as { bssid?: string | null })?.bssid))); i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      state = await NetInfo.refresh();
+    }
+    if (state.type !== "wifi") return { error: "The phone is not on WiFi. Connect to the office WiFi and try again. (If mobile data is on, the phone may be using it: turn mobile data off for a moment.)" };
     const d = state.details as { bssid?: string | null; ssid?: string | null };
-    if (!d?.bssid) return { error: "The phone did not give the WiFi router's ID. Turn WiFi off and on, then try again." };
+    if (!d?.bssid || d.bssid === "02:00:00:00:00:00") return { error: "The phone did not give the WiFi router's ID. Make sure Location is ON and allowed for CMA Office (Precise location on), then turn WiFi off and on and try again." };
     return { bssid: d.bssid, ssid: d.ssid ?? "" };
   } catch (e) {
     return { error: "Could not read the WiFi: " + String((e as Error)?.message ?? e).slice(0, 120) };
@@ -112,6 +118,7 @@ async function startAutoAtt(m: TrackMsg): Promise<AutoAnswer> {
   if (!m.token || !m.url) return { error: "The page did not send what the app needs. Refresh and try again." };
   const perm = await Location.requestForegroundPermissionsAsync();
   if (!perm.granted) return { error: "Allow Location for CMA Office. Android needs it to see the office WiFi. Your place is not saved." };
+  if (perm.android?.accuracy === "coarse") return { error: "Android gave CMA Office only \"Approximate\" location, so it cannot see the office WiFi. Open Settings → Apps → CMA Office → Permissions → Location and turn on \"Use precise location\"." };
   if (Platform.OS === "android" && Number(Platform.Version) >= 33) {
     await PermissionsAndroid.request("android.permission.POST_NOTIFICATIONS" as never).catch(() => null);
   }

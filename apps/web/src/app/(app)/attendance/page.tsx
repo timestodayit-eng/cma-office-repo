@@ -2,11 +2,11 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireModule } from "@/lib/auth";
 import { fmtDay, todayDhaka, initials } from "@/lib/format";
-import { getAttRules, clock, dhakaMinutes, timeFor, DAY_NAMES } from "@/lib/attendance";
+import { getAttRules, clock, dhakaMinutes, timeFor, wifiMisses, DAY_NAMES } from "@/lib/attendance";
 import { Flash } from "@/components/TaskCard";
 import { AttButtons, MyAuto, MyLocation, SetOfficeWifi } from "@/components/AttButtons";
 import { LiveMap } from "@/components/LiveMap";
-import { attAdminSetAction, attRemoveWifiAction, attSaveRulesAction, attSavePersonAction, attSaveLocRulesAction, attSaveAutoRulesAction, leaveApplyAction, leaveCancelAction, leaveDecideAction } from "@/app/attActions";
+import { attAdminSetAction, attRemoveWifiAction, attSaveRulesAction, attSavePersonAction, attSaveLocRulesAction, attSaveAutoRulesAction, attMissAction, leaveApplyAction, leaveCancelAction, leaveDecideAction } from "@/app/attActions";
 import { selfieFor, trackNow, trackRules, tracksUser } from "@/lib/location";
 import { LEAVE_TYPES, leaveApprovers, rangeLabel } from "@/lib/leave";
 import { autoForUser, autoRules, autoStates } from "@/lib/autoAttendance";
@@ -225,6 +225,8 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
     const lt = trackRules(rules);
     const au = autoRules(rules);
     const autoSt = au.on ? await autoStates() : {};
+    const misses = await wifiMisses();
+    const nameOf = (id: string) => people.find((p) => p.id === id)?.name ?? "Someone";
     const offNames = (d: number[]) => (d.length ? d.map((i) => DAY_NAMES[i].slice(0, 3)).join(", ") : "no off day");
     return (
       <>
@@ -243,7 +245,23 @@ export default async function Attendance({ searchParams }: { searchParams: Promi
             </form>
           ))}
           <SetOfficeWifi />
+          <p className="hint">Saving one router also accepts its other band (2.4 GHz / 5 GHz) and its extra networks. A separate router or WiFi extender in the office must be added on its own: stand near it with the phone on it and tap the button, or add it below when someone tries from it.</p>
         </div>
+        {misses.length > 0 && (
+          <div className="card" id="misses">
+            <b>Tried from a router that is not saved</b>
+            <p className="hint">These people tried to check in on a WiFi router that is not office WiFi. If it is a router or extender in your office, tap Add. Then they can check in on it.</p>
+            {misses.map((m) => (
+              <form key={m.bssid + m.userId} action={attMissAction} className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <input type="hidden" name="bssid" value={m.bssid} />
+                <input type="hidden" name="ssid" value={m.ssid} />
+                <span className="grow"><b>{m.ssid || "WiFi without a name"}</b> <span className="small mono muted">{m.bssid}</span><br /><span className="small muted">{nameOf(m.userId)} · {fmtDay(new Date(m.at), { day: "numeric", month: "short" })} {clock(new Date(m.at))}</span></span>
+                <button className="btn sm primary" name="do" value="add">Add as office WiFi</button>
+                <button className="btn sm" name="do" value="forget">Not office</button>
+              </form>
+            ))}
+          </div>
+        )}
         <form action={attSaveRulesAction} className="card">
           <b>Office time</b>
           <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
