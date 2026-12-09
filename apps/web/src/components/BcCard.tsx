@@ -3,11 +3,12 @@ import type { BcGroup } from "@/lib/broadcast";
 import { fmtDay } from "@/lib/format";
 import { tickBroadcastAction } from "@/app/logActions";
 
-export const AGENCY_COLOR: Record<string, string> = { CI: "#4a74b0", CM: "#3a8a63", SM: "#b7792a" };
+import { COMPANY_COLOR } from "@/lib/colors";
+
+export const AGENCY_COLOR = COMPANY_COLOR;
 
 export function AgPill({ short, name }: { short: string; name: string }) {
-  const c = AGENCY_COLOR[short] ?? "#4a74b0";
-  return <span className="pill" style={{ background: `${c}1f`, color: c }}>{name}</span>;
+  return <span className="tag co" style={{ "--c": AGENCY_COLOR[short] ?? "#64748b" } as React.CSSProperties}>{name}</span>;
 }
 
 /** One call day: 1. Missed call sent, 2. Received call sent, SMS sent. */
@@ -19,7 +20,7 @@ export function BcCard({ g, today, officer, meId, canEdit, back }: { g: BcGroup;
     <button className={`btn sm${on ? " good" : ""}`} name="field" value={field} disabled={field === "received" && !g.missed && !on}>{on ? "✓ " : ""}{label}</button>
   );
   return (
-    <div className={`task${mine && !g.done ? " mine" : ""}`}>
+    <div className={`task${mine && !g.done ? " mine" : ""}`} style={{ "--c": AGENCY_COLOR[g.company.short] ?? "#64748b" } as React.CSSProperties}>
       <div className="meta">
         <AgPill short={g.company.short} name={g.company.name} />
         <span className="pill p-grey mono">{g.slot}{g.slots.length > 1 ? " · Bridge" : ""}</span>

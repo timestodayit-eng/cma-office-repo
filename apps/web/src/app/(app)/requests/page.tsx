@@ -1,3 +1,5 @@
+import { ReqTag } from "@/components/Tags";
+import { REQUEST_TYPE } from "@/lib/colors";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -36,9 +38,9 @@ export default async function Requests({ searchParams }: { searchParams: Promise
       <div className="grid">
         {list.length === 0 && <div className="empty">No requests here.</div>}
         {list.map((r) => (
-          <div key={r.id} className="card">
+          <div key={r.id} className="card rq" style={{ "--c": REQUEST_TYPE[r.type]?.color } as React.CSSProperties}>
             <div className="row small muted" style={{ justifyContent: "space-between" }}>
-              <span><b style={{ color: "var(--ink)" }}>{tab === "sent" ? `To ${r.to.name}` : r.from.name}</b> · {r.type.replace("_", " ").toLowerCase()}</span>
+              <span className="row" style={{ gap: 8 }}><ReqTag type={r.type} /><b style={{ color: "var(--ink)" }}>{tab === "sent" ? `To ${r.to.name}` : r.from.name}</b></span>
               <span>{fmtTime(r.createdAt)}</span>
             </div>
             {r.task && <Link href={`/tasks/${r.task.id}`} className="small">Task: {r.task.title}</Link>}

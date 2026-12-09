@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { moduleColor } from "@/lib/colors";
 
 export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; count?: number; section?: string };
 
@@ -38,17 +40,19 @@ function active(path: string, href: string) {
 
 export function SideNav({ items }: { items: NavItem[] }) {
   const path = usePathname();
+  // The open module's colour for headings on its page (--mc).
+  useEffect(() => { document.documentElement.style.setProperty("--mc", moduleColor(path)); }, [path]);
   let lastSection: string | undefined;
   return (
     <nav className="side" aria-label="Main">
-      <div className="brand"><b>CMS Team</b><span>Creative · Coastal · SM</span></div>
+      <div className="brand"><span className="logo" aria-hidden>C</span><span className="bt"><b>CMS Team</b><span>Creative · Coastal · SM</span></span></div>
       {items.map((i) => {
         const head = i.section && i.section !== lastSection ? <div className="navsec" key={"s" + i.section}>{i.section}</div> : null;
         lastSection = i.section ?? lastSection;
         return [
           head,
-          <Link key={i.href} href={i.href} className="navlink" aria-current={active(path, i.href) ? "page" : undefined}>
-            <Icon name={i.icon} />{i.label}
+          <Link key={i.href} href={i.href} className="navlink" style={{ "--c": moduleColor(i.href) } as React.CSSProperties} aria-current={active(path, i.href) ? "page" : undefined}>
+            <span className="ni"><Icon name={i.icon} /></span>{i.label}
             {!!i.count && <span className="cnt">{i.count}</span>}
           </Link>,
         ];
@@ -62,7 +66,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
   return (
     <nav className="mnav" aria-label="Main">
       {items.map((i) => (
-        <Link key={i.href} href={i.href} className={i.icon === "command" ? "fab" : undefined} aria-current={active(path, i.href) ? "page" : undefined}>
+        <Link key={i.href} href={i.href} className={i.icon === "command" ? "fab" : undefined} style={{ "--c": moduleColor(i.href) } as React.CSSProperties} aria-current={active(path, i.href) ? "page" : undefined}>
           <span className="c"><Icon name={i.icon} /></span>{i.label}
         </Link>
       ))}
