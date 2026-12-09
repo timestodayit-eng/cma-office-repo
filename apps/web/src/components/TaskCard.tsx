@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Task, Company, User, Interview } from "@prisma/client";
 import { dueLabel, fmtDay } from "@/lib/format";
 import { AgPill } from "./BcCard";
+import { companyColor } from "@/lib/colors";
 
 export type TaskWithRefs = Task & { company: Company | null; assignee: User | null; interview: Interview | null };
 
@@ -21,7 +22,7 @@ export function TaskCard({ t, today, mine, chainSize = 10, adsDaysBefore = 7 }: 
   const closed = t.status === "DONE" || t.status === "SKIPPED";
   const pool = t.pool && !t.assigneeId;
   return (
-    <Link href={`/tasks/${t.id}`} className={`task${mine ? " mine" : ""}`}>
+    <Link href={`/tasks/${t.id}`} className={`task${mine ? " mine" : ""}`} style={{ "--c": companyColor(t.company?.short) } as React.CSSProperties}>
       <span className="meta">
         {t.company && <AgPill short={t.company.short} name={t.company.name} />}
         {t.status === "WAITING" && <span className="pill p-grey">Scheduled</span>}
